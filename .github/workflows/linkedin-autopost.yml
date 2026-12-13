@@ -38,7 +38,7 @@ jobs:
           LINKEDIN_CLIENT_SECRET: ${{ secrets.LINKEDIN_CLIENT_SECRET }}
           LINKEDIN_REFRESH_TOKEN: ${{ secrets.LINKEDIN_REFRESH_TOKEN }}
           LINKEDIN_MEMBER_URN: ${{ secrets.LINKEDIN_MEMBER_URN }}
-          LINKEDIN_VERSION: "202506"
+          LINKEDIN_VERSION: "202610"
           MAX_POSTS_PER_RUN: "2"
           DRY_RUN: ${{ inputs.dry_run }}
         run: node post.mjs

@@ -11,7 +11,7 @@ const CLIENT_SECRET = process.env.LINKEDIN_CLIENT_SECRET;
 const REFRESH_TOKEN = process.env.LINKEDIN_REFRESH_TOKEN;
 const ACCESS_TOKEN_ENV = process.env.LINKEDIN_ACCESS_TOKEN;
 const MEMBER_URN_ENV = process.env.LINKEDIN_MEMBER_URN;
-const LINKEDIN_VERSION = process.env.LINKEDIN_VERSION || '202506';
+const LINKEDIN_VERSION = process.env.LINKEDIN_VERSION || '202610';
 const DRY_RUN = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
 const MAX_POSTS_PER_RUN = Number(process.env.MAX_POSTS_PER_RUN || 2);
 
