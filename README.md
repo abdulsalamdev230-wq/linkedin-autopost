@@ -19,8 +19,7 @@ The profile repo and this repo are ignored by default (see `IGNORE_REPOS`).
 ### 1. Create a LinkedIn developer app
 
 1. Go to https://www.linkedin.com/developers/apps and click **Create app**.
-2. Fill in the app name, pick a LinkedIn Page to associate (create a small
-   page for yourself if you do not have one), upload a logo, and create it.
+2. Pick a LinkedIn Page to associate (a personal "Self-employed" page is fine).
 3. Open the **Products** tab and request:
    - **Share on LinkedIn**  (gives the `w_member_social` scope)
    - **Sign In with LinkedIn using OpenID Connect**  (gives `openid`, `profile`)
@@ -28,7 +27,7 @@ The profile repo and this repo are ignored by default (see `IGNORE_REPOS`).
    - `http://localhost:8765/callback`
 5. Copy the **Client ID** and **Client Secret**.
 
-### 2. Get a refresh token
+### 2. Get an access token
 
 On your own computer (Node 18+):
 
@@ -38,8 +37,12 @@ set LINKEDIN_CLIENT_SECRET=your_client_secret
 node get-token.mjs
 ```
 
-A browser opens, you approve, and the script prints your tokens. Copy the
-`refresh_token` (valid ~365 days).
+A browser opens, you approve, and the script prints your **access token**
+(valid 60 days) and your member URN.
+
+> LinkedIn gives self-serve apps **no refresh token**, so the access token has
+> to be replaced every ~60 days. The **LinkedIn Token Check** workflow opens an
+> issue here a week before it expires.
 
 ### 3. Add repository secrets
 
@@ -49,13 +52,22 @@ Repo -> Settings -> Secrets and variables -> Actions -> New repository secret:
 | -------------------------- | ------------------------------------------------- |
 | `LINKEDIN_CLIENT_ID`       | your LinkedIn app Client ID                       |
 | `LINKEDIN_CLIENT_SECRET`   | your LinkedIn app Client Secret                   |
-| `LINKEDIN_REFRESH_TOKEN`   | the refresh token from step 2                     |
-| `LINKEDIN_MEMBER_URN`      | optional, e.g. `urn:li:person:XXXXXXXX`           |
+| `LINKEDIN_ACCESS_TOKEN`    | the access token from step 2                      |
+| `LINKEDIN_MEMBER_URN`      | your member URN, e.g. `urn:li:person:XXXXXXXX`    |
 
 ### 4. Test it
 
 Actions -> **LinkedIn Auto-Poster** -> **Run workflow** -> set `dry_run = true`
 first to confirm what it would post, then run again with `dry_run = false`.
+
+## Renewing the token (~every 60 days)
+
+The **LinkedIn Token Check** workflow opens an issue when the token is invalid
+or within a week of expiry. To renew:
+
+1. Re-run the OAuth flow (`node get-token.mjs`) to get a new access token.
+2. Update the `LINKEDIN_ACCESS_TOKEN` secret.
+3. Close the issue.
 
 ## Tuning
 
@@ -69,4 +81,4 @@ first to confirm what it would post, then run again with `dry_run = false`.
 
 - Only **public** GitHub activity is visible to the GitHub events API.
 - Your secrets are encrypted by GitHub; they are never printed in logs.
-- The `post.mjs` script can also be run locally for testing with `DRY_RUN=true`.
+- `post.mjs` can also be run locally for testing with `DRY_RUN=true`.
