@@ -13,7 +13,12 @@ const ACCESS_TOKEN_ENV = process.env.LINKEDIN_ACCESS_TOKEN;
 const MEMBER_URN_ENV = process.env.LINKEDIN_MEMBER_URN;
 const LINKEDIN_VERSION = process.env.LINKEDIN_VERSION || '202610';
 const DRY_RUN = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
+const TEST_POST = process.env.TEST_POST || '';
 const MAX_POSTS_PER_RUN = Number(process.env.MAX_POSTS_PER_RUN || 2);
+// Which branches announce a push. Set to "*" to post every branch.
+const BRANCHES = new Set(
+  (process.env.BRANCHES || 'main,master').split(',').map(s => s.trim()).filter(Boolean)
+);
 
 const IGNORE_REPOS = new Set(
   (process.env.IGNORE_REPOS || `${USER}/${USER},${USER}/linkedin-autopost`)
@@ -30,10 +35,7 @@ function saveState(state) {
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2) + '\n');
 }
 
-const ghHeaders = {
-  'User-Agent': 'linkedin-autopost',
-  'Accept': 'application/vnd.github+json',
-};
+const ghHeaders = { 'User-Agent': 'linkedin-autopost', Accept: 'application/vnd.github+json' };
 if (process.env.GH_TOKEN) ghHeaders.Authorization = `Bearer ${process.env.GH_TOKEN}`;
 
 async function fetchEvents() {
@@ -43,47 +45,55 @@ async function fetchEvents() {
   return res.json();
 }
 
-function buildCommentary(ev) {
+function branchOf(ev) { return (ev.payload && ev.payload.ref || '').replace('refs/heads/', ''); }
+
+async function recentCommits(repo, branch) {
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=3`,
+      { headers: ghHeaders }
+    );
+    if (!res.ok) return [];
+    const arr = await res.json();
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .map(c => ((c.commit && c.commit.message) || '').split('\n')[0].trim())
+      .filter(Boolean);
+  } catch { return []; }
+}
+
+async function buildCommentary(ev) {
   const repo = ev.repo.name;
   const repoName = repo.split('/').pop();
   const repoUrl = `https://github.com/${repo}`;
 
   if (ev.type === 'PushEvent') {
-    const ref = (ev.payload.ref || '').replace('refs/heads/', '');
-    const commits = ev.payload.commits || [];
-    const n = commits.length || 1;
-    const msgs = commits
-      .map(c => (c.message || '').split('\n')[0].trim())
-      .filter(Boolean)
+    const branch = branchOf(ev);
+    const msgs = (await recentCommits(repo, branch))
       .filter((m, i, a) => a.indexOf(m) === i)
       .slice(0, 3)
       .map(m => `\u2022 ${m.length > 120 ? m.slice(0, 117) + '\u2026' : m}`);
-    const head = `\uD83D\uDE80 Pushed ${n} commit${n > 1 ? 's' : ''} to ${repoName}` +
-      (ref && ref !== 'main' && ref !== 'master' ? ` (${ref})` : '');
+    const head = `\uD83D\uDE80 New update pushed to ${repoName}` +
+      (branch && branch !== 'main' && branch !== 'master' ? ` (${branch})` : '');
     return [head, '', ...(msgs.length ? msgs : ['\u2022 Code update']), '', `\uD83D\uDD17 ${repoUrl}`].join('\n');
   }
 
   if (ev.type === 'CreateEvent' && ev.payload.ref_type === 'repository') {
     const desc = ev.payload.description ? `\n${ev.payload.description}` : '';
-    return `\uD83C\uDD95 New project on GitHub: ${repoName}${desc}\n\n\uD83D\uDD17 ${repoUrl}`;
+    return `\uD83C\uDDEF\uD83C\uDDF02 New project on GitHub: ${repoName}${desc}\n\n\uD83D\uDD17 ${repoUrl}`;
   }
-
   return null;
 }
 
 async function getAccessToken() {
   if (ACCESS_TOKEN_ENV && !REFRESH_TOKEN) return { accessToken: ACCESS_TOKEN_ENV };
-  if (!REFRESH_TOKEN) throw new Error('No LINKEDIN_REFRESH_TOKEN and no LINKEDIN_ACCESS_TOKEN set.');
+  if (!REFRESH_TOKEN) throw new Error('Set either LINKEDIN_ACCESS_TOKEN or LINKEDIN_REFRESH_TOKEN.');
   const body = new URLSearchParams({
-    grant_type: 'refresh_token',
-    refresh_token: REFRESH_TOKEN,
-    client_id: CLIENT_ID,
-    client_secret: CLIENT_SECRET,
+    grant_type: 'refresh_token', refresh_token: REFRESH_TOKEN,
+    client_id: CLIENT_ID, client_secret: CLIENT_SECRET,
   });
   const res = await fetch('https://www.linkedin.com/oauth/v2/accessToken', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
   });
   const json = await res.json();
   if (!res.ok) throw new Error(`LinkedIn token refresh ${res.status}: ${JSON.stringify(json)}`);
@@ -92,9 +102,7 @@ async function getAccessToken() {
 
 async function getMemberUrn(accessToken) {
   if (MEMBER_URN_ENV) return MEMBER_URN_ENV;
-  const res = await fetch('https://api.linkedin.com/v2/userinfo', {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const res = await fetch('https://api.linkedin.com/v2/userinfo', { headers: { Authorization: `Bearer ${accessToken}` } });
   const json = await res.json();
   if (!res.ok) throw new Error(`LinkedIn userinfo ${res.status}: ${JSON.stringify(json)}`);
   return `urn:li:person:${json.sub}`;
@@ -113,11 +121,7 @@ async function publish(accessToken, author, commentary) {
       author,
       commentary: commentary.slice(0, 2900),
       visibility: 'PUBLIC',
-      distribution: {
-        feedDistribution: 'MAIN_FEED',
-        targetEntities: [],
-        thirdPartyDistributionChannels: [],
-      },
+      distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] },
       lifecycleState: 'PUBLISHED',
       isReshareDisabledByAuthor: false,
     }),
@@ -130,32 +134,48 @@ async function main() {
   const state = loadState();
   state.postedEventIds = state.postedEventIds || [];
 
+  // One-off manual test post.
+  if (TEST_POST) {
+    if (DRY_RUN) { console.log('DRY RUN test post:\n' + TEST_POST); return; }
+    const { accessToken } = await getAccessToken();
+    const author = await getMemberUrn(accessToken);
+    console.log('Posted test ->', await publish(accessToken, author, TEST_POST));
+    return;
+  }
+
   const events = await fetchEvents();
+
+  // First ever run: remember the existing history so we do not post months of old activity.
+  if (state.initialized !== true) {
+    state.postedEventIds = [...new Set([...state.postedEventIds, ...events.map(e => e.id)])].slice(-500);
+    state.initialized = true;
+    state.updatedAt = new Date().toISOString();
+    saveState(state);
+    console.log(`Baseline set from ${events.length} existing events. Nothing posted this run.`);
+    return;
+  }
+
   const fresh = events.filter(ev => {
     if (state.postedEventIds.includes(ev.id)) return false;
     if (ev.repo && IGNORE_REPOS.has(ev.repo.name)) return false;
-    if (ev.type === 'PushEvent') return (ev.payload.commits || []).length > 0;
+    if (ev.type === 'PushEvent') return BRANCHES.has('*') || BRANCHES.has(branchOf(ev));
     if (ev.type === 'CreateEvent' && ev.payload.ref_type === 'repository') return true;
     return false;
   });
 
-  if (fresh.length === 0) {
-    console.log('No new GitHub activity to post.');
-    return;
-  }
+  if (fresh.length === 0) { console.log('No new GitHub activity to post.'); return; }
 
   fresh.reverse(); // oldest first
   const chosen = fresh.slice(0, MAX_POSTS_PER_RUN);
 
-  let accessToken = null;
-  let author = null;
+  let accessToken = null, author = null;
   if (!DRY_RUN) {
     ({ accessToken } = await getAccessToken());
     author = await getMemberUrn(accessToken);
   }
 
   for (const ev of chosen) {
-    const text = buildCommentary(ev);
+    const text = await buildCommentary(ev);
     if (!text) continue;
     if (DRY_RUN) {
       console.log(`--- DRY RUN (${ev.type} ${ev.repo.name}) ---\n${text}\n`);
@@ -171,7 +191,7 @@ async function main() {
     }
   }
 
-  state.postedEventIds = state.postedEventIds.slice(-500);
+  state.postedEventIds = [...new Set(state.postedEventIds)].slice(-500);
   state.updatedAt = new Date().toISOString();
   saveState(state);
 }
